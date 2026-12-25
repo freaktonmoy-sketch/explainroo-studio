@@ -4,6 +4,8 @@ node_modules/
 .env
 .cache/
 .scratch/
+__pycache__/
+*.pyc
 # Generated media/build outputs (keep scripts/scenes tracked if desired, or ignore heavy artifacts)
 videos/*/build/
 videos/*/out/

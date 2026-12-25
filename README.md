@@ -8,20 +8,25 @@ In any conversation attached to this project, just provide a topic—for example
 
 > Create a 60-second explainer video about how DNS works.
 
-The agent will:
-1. Scaffold a project under `videos/<slug>/`
-2. Write `script.md` (narration) and `scenes.js` (word-synced animated visuals)
-3. Synthesize narration locally with **Kokoro** and word timestamps with **Whisper** (free, no API key required)
-4. Generate built-in background music & sound effects and render the video via headless Chrome + `ffmpeg`
-5. Inspect frames (`still` / `sheet`) and run `check` + `verify`
-6. Attach the finished `.mp4` directly to the chat (via project resources) so you can download it
+Or specifically ask for Bangla when needed:
+
+> Create a 30-second Bangla explainer video about fitntry.
+
+## Defaults & Language Rules
+
+- **No watermark:** Every video always sets `"watermark": false` in `video.json`.
+- **English & other `explainroo`-supported languages (`es`, `fr`, `it`, `pt-br`, `hi`, `ja`, `zh`):** Uses **Kokoro** locally with Whisper word timing, generated background music, and sound effects (free, no API key required).
+- **Bangla (when explicitly requested):** Uses **`edge-tts`** with voice **`bn-BD-NabanitaNeural`** (`scripts/bangla-tts.py`), crisp **`Noto Sans Bengali`** typography, and `ffmpeg` ducking/normalization + Bangla subtitles (`scripts/mux-bangla.py`).
+- **Delivery:** Finished MP4s, cover images, and subtitles are saved under `videos/<slug>/renders/` and pushed to GitHub with a download card in chat.
 
 ## What's Stored Here
 
-- `.agents/skills/explainroo/SKILL.md` — Agent skill instructions (explainroo CLI workflow + chat MP4 delivery rules)
+- `.agents/skills/explainroo/SKILL.md` — Agent skill instructions (no-watermark rule, Kokoro default, Bangla `bn-BD-NabanitaNeural` workflow, and GitHub MP4 delivery)
 - `.agents/environment.json` — Runs `bash scripts/setup.sh` automatically on new remote VMs attached to this project
-- `scripts/setup.sh` — Idempotent installer for `ffmpeg` and `npx --yes explainroo doctor --fetch` (voice runtime + Kokoro & Whisper models cached in `~/.cache/explainroo`)
-- `videos/` — Generated video projects (rendered `out/`, `build/`, and `cache/` folders are gitignored so the repo stays lightweight)
+- `scripts/setup.sh` — Idempotent installer for `ffmpeg`, `fonts-noto-core` (`Noto Sans Bengali`), `edge-tts`, and `npx --yes explainroo doctor --fetch`
+- `scripts/bangla-tts.py` — Synthesizes Bangla voiceover MP3s, per-scene SRTs, and `timings.json` using `edge-tts` (`bn-BD-NabanitaNeural`)
+- `scripts/mux-bangla.py` — Aligns Bangla voiceover clips to `build/timeline.json`, ducks background music/SFX, normalizes to `-14 LUFS`, and merges `.srt`/`.vtt` subtitles
+- `videos/` — Generated video projects (`out/`, `build/`, and `cache/` folders are gitignored; final deliverables go in `videos/<slug>/renders/`)
 
 ## Local Setup
 

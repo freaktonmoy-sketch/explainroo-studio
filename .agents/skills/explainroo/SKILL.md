@@ -144,8 +144,7 @@ publishes nothing.
    Pick the look for the audience, and the size for the platform
    (`explainroo docs sizes`). `init --format <name>` starts from a format,
    like `vertical-short` (`explainroo docs formats`).
-   The video has a small "explainroo.com" watermark in a corner by default,
-   and `"watermark": false` in `video.json` turns it off. With
+   Always set `"watermark": false` in `video.json` so no `explainroo.com` watermark appears on any video. With
    `"captions": "auto"`, vertical, 4:5 and square videos get captions, and a
    16:9 video gets none.
 3. **Write `script.md`.** The narration comes first, because it sets the
@@ -201,7 +200,7 @@ Read the topic of the step you are on. A long topic has sections:
 | `images` | the user wants AI images |
 | `clips` | the user wants AI video clips |
 | `music` | the user wants their own music, a sound file or original music from Soundroo |
-| `sizes` | the video is for a platform: sizes, captions, pace and the watermark |
+| `sizes` | the video is for a platform: sizes, captions and pace |
 | `formats` | you use, install or publish a format |
 | `short-video` | you make a Short, a TikTok or a Reel |
 | `product-demos` | the user wants a demo of an app or a website, also one recorded with `explainroo record` |
@@ -220,6 +219,9 @@ Read the topic of the step you are on. A long topic has sections:
 When the user provides a topic in this project (`explainroo-studio`):
 
 1. **Workspace location:** Create the project under `/home/antigravity/freaktonmoy-sketch/explainroo-studio/videos/<slug>` (or `videos/<slug>` relative to the repo root).
-2. **Free local audio by default:** Use the built-in Kokoro voice, Whisper word timing, generated background music, and sound effects so every video includes full sound with no API keys required.
-3. **Full verification:** Run `npx --yes explainroo check`, inspect rendered stills/contact sheet (`still` and `sheet`), render with `npx --yes explainroo render`, and verify with `npx --yes explainroo verify`.
-4. **Deliver in chat for download:** Remote mode does not support raw `.mp4` uploads via `attach_project_resource` (and `gh release create` asset uploads to `uploads.github.com` are blocked by proxy auth). Instead, copy the finished outputs to `videos/<slug>/renders/` (`<slug>.mp4`, `<slug>-cover.jpg`, `<slug>.srt`, `<slug>.vtt`), commit `video.json`, `script.md`, `scenes.js`, and `renders/` to `origin/main` (files under 100 MB), and create an actionable `.url.json` artifact (`UserFacing: true`) pointing to `https://github.com/freaktonmoy-sketch/explainroo-studio/blob/main/videos/<slug>/renders/<slug>.mp4`. Also include the direct raw download link in your reply along with title, duration, resolution/aspect ratio, and `verify` summary.
+2. **No watermark (always):** Always set `"watermark": false` in every project's `video.json`. Never include the `explainroo.com` watermark in any video.
+3. **Voiceover selection:**
+   - **English & all other `explainroo`-supported languages (`es`, `fr`, `it`, `pt-br`, `hi`, `ja`, `zh`):** Keep **Kokoro** as-is with Whisper word timing, generated background music, and sound effects (no API keys required).
+   - **Bangla (only when the user specifically asks to include Bangla):** Use **`edge-tts`** with voice **`bn-BD-NabanitaNeural`** (via `python3 scripts/bangla-tts.py --manifest videos/<slug>/bangla-script.json --out-dir videos/<slug>/assets/bn-voice`), render Bangla on-screen text with `Noto Sans Bengali` in `scenes.js`, size each silent scene in `script.md` with `{min=<duration + lead + hold>}` to match `timings.json` (do not run Kokoro on Bangla text), render visuals + music/SFX with `explainroo render`, and mux the Bangla narration + ducked music + Bangla `.srt`/`.vtt` subtitles with `python3 scripts/mux-bangla.py --project videos/<slug> --timings videos/<slug>/assets/bn-voice/timings.json --out videos/<slug>/out/video.mp4`.
+4. **Full verification:** Run `npx --yes explainroo check`, inspect rendered stills/contact sheet (`still` and `sheet`), render with `npx --yes explainroo render`, and verify with `npx --yes explainroo verify` (or `ffmpeg`/`ffprobe` checks on the final muxed Bangla MP4).
+5. **Deliver in chat for download:** Remote mode does not support raw `.mp4` uploads via `attach_project_resource` (and `gh release create` asset uploads to `uploads.github.com` are blocked by proxy auth). Instead, copy the finished outputs to `videos/<slug>/renders/` (`<slug>.mp4`, `<slug>-cover.jpg`, `<slug>.srt`, `<slug>.vtt`), commit `video.json`, `script.md`, `scenes.js`, and `renders/` to `origin/main` (files under 100 MB), and create an actionable `.url.json` artifact (`UserFacing: true`) pointing to `https://github.com/freaktonmoy-sketch/explainroo-studio/blob/main/videos/<slug>/renders/<slug>.mp4`. Also include the direct raw download link in your reply along with title, duration, resolution/aspect ratio, and `verify` summary.
