@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+*.log
+.env
+.cache/
+.scratch/
+# Generated media/build outputs (keep scripts/scenes tracked if desired, or ignore heavy artifacts)
+videos/*/build/
+videos/*/out/
+videos/*/cache/
+videos/*/history/
