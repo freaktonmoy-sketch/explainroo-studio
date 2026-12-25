@@ -4,6 +4,7 @@
   "size": "16:9",
   "voice": "af_heart",
   "music": true,
+  "watermark": false,
   "captions": "auto",
   "targetSeconds": 30,
   "defaults": "0.6",
