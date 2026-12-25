@@ -38,24 +38,35 @@ def probe_duration(path: Path) -> float:
     return round(float(out), 3)
 
 
-async def synth_one(text: str, out_mp3: Path, voice: str, rate: str, out_vtt: Path | None = None) -> float:
+async def synth_one(text: str, out_mp3: Path, voice: str, rate: str, out_vtt: Path | None = None, retries: int = 4) -> float:
     import edge_tts
 
     out_mp3.parent.mkdir(parents=True, exist_ok=True)
-    communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate)
-    if out_vtt is not None:
-        submaker = edge_tts.SubMaker()
-        with out_mp3.open("wb") as f:
-            async for chunk in communicate.stream():
-                if chunk["type"] == "audio":
-                    f.write(chunk["data"])
-                elif chunk["type"] in ("WordBoundary", "SentenceBoundary"):
-                    submaker.feed(chunk)
-        vtt_text = submaker.get_srt()
-        out_vtt.write_text(vtt_text, encoding="utf-8")
-    else:
-        await communicate.save(str(out_mp3))
-    return probe_duration(out_mp3)
+    last_err: Exception | None = None
+    for attempt in range(1, retries + 1):
+        try:
+            communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate)
+            if out_vtt is not None:
+                submaker = edge_tts.SubMaker()
+                with out_mp3.open("wb") as f:
+                    async for chunk in communicate.stream():
+                        if chunk["type"] == "audio":
+                            f.write(chunk["data"])
+                        elif chunk["type"] in ("WordBoundary", "SentenceBoundary"):
+                            submaker.feed(chunk)
+                vtt_text = submaker.get_srt()
+                out_vtt.write_text(vtt_text, encoding="utf-8")
+            else:
+                await communicate.save(str(out_mp3))
+            return probe_duration(out_mp3)
+        except Exception as err:
+            last_err = err
+            if out_mp3.exists():
+                out_mp3.unlink(missing_ok=True)
+            if attempt < retries:
+                await asyncio.sleep(1.5 * attempt)
+    assert last_err is not None
+    raise last_err
 
 
 def main() -> int:

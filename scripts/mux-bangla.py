@@ -79,6 +79,23 @@ def has_audio_stream(video: Path) -> bool:
     return bool(out)
 
 
+def get_duration(media: Path) -> float:
+    out = subprocess.check_output(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(media),
+        ],
+        text=True,
+    ).strip()
+    return float(out)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Mux Bangla edge-tts narration onto an explainroo MP4")
     parser.add_argument("--project", required=True, help="Path to explainroo project dir (e.g. videos/my-video)")
@@ -102,6 +119,7 @@ def main() -> int:
         print(f"Error: input video not found: {video}", file=sys.stderr)
         return 1
 
+    vid_dur = get_duration(video)
     inputs = ["-i", str(video)]
     delay_filters = []
     mix_labels = []
@@ -111,20 +129,29 @@ def main() -> int:
             print(f"Warning: scene '{sid}' not found in timeline.json; defaulting offset to 0", file=sys.stderr)
         delay_ms = int(round((starts.get(sid, 0.0) + args.lead) * 1000))
         inputs += ["-i", sc["file"]]
-        delay_filters.append(f"[{i}:a]aresample=48000,adelay={delay_ms}|{delay_ms}[vo{i}]")
+        delay_filters.append(f"[{i}:a]aformat=sample_rates=48000:channel_layouts=stereo,adelay={delay_ms}:all=1[vo{i}]")
         mix_labels.append(f"[vo{i}]")
 
     n = len(mix_labels)
-    vo_mix = f"{''.join(mix_labels)}amix=inputs={n}:duration=longest:dropout_transition=0:normalize=0[vo_raw]"
+    vo_mix = (
+        f"{''.join(mix_labels)}amix=inputs={n}:duration=longest:dropout_transition=0:normalize=0,"
+        f"apad=whole_dur={vid_dur:.3f},atrim=0:{vid_dur:.3f}[vo_raw]"
+    )
     graph_parts = list(delay_filters) + [vo_mix]
 
     if has_audio_stream(video):
-        graph_parts.append(f"[0:a]aresample=48000,volume={args.bg_volume}[bg]")
+        graph_parts.append(f"[0:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={args.bg_volume}[bg]")
         graph_parts.append("[vo_raw]asplit=2[vo_sc][vo_main]")
         graph_parts.append("[bg][vo_sc]sidechaincompress=threshold=0.02:ratio=6:attack=25:release=350[bg_duck]")
-        graph_parts.append("[bg_duck][vo_main]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+        graph_parts.append(
+            f"[bg_duck][vo_main]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,"
+            f"atrim=0:{vid_dur:.3f},loudnorm=I=-14:TP=-1.5:LRA=11,"
+            f"aformat=sample_rates=48000:channel_layouts=stereo[aout]"
+        )
     else:
-        graph_parts.append("[vo_raw]loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+        graph_parts.append(
+            f"[vo_raw]loudnorm=I=-14:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo[aout]"
+        )
 
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -141,9 +168,14 @@ def main() -> int:
         "copy",
         "-c:a",
         "aac",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
         "-b:a",
         "192k",
-        "-shortest",
+        "-t",
+        f"{vid_dur:.3f}",
         str(out_mp4),
     ]
     subprocess.check_call(cmd)

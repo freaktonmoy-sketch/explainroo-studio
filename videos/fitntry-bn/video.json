@@ -1,0 +1,10 @@
+{
+  "title": "fitntry (Bangla)",
+  "theme": "midnight",
+  "size": "16:9",
+  "voice": "af_heart",
+  "music": true,
+  "watermark": false,
+  "captions": false,
+  "defaults": "0.6"
+}
