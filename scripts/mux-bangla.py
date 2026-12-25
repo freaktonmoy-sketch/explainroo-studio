@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mux per-scene Bangla edge-tts narration onto an explainroo-rendered MP4.
+"""Mux per-scene Bangla indic-tiny-tts-bengali narration onto an explainroo-rendered MP4.
 
 Aligns each scene clip to its start time in build/timeline.json (plus optional lead seconds),
 ducks the video's existing music/SFX track underneath the narration, normalizes loudness
@@ -97,7 +97,7 @@ def get_duration(media: Path) -> float:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Mux Bangla edge-tts narration onto an explainroo MP4")
+    parser = argparse.ArgumentParser(description="Mux Bangla indic-tiny-tts-bengali narration onto an explainroo MP4")
     parser.add_argument("--project", required=True, help="Path to explainroo project dir (e.g. videos/my-video)")
     parser.add_argument("--timings", required=True, help="Path to timings.json from scripts/bangla-tts.py")
     parser.add_argument("--video", help="Input video MP4 (default: <project>/out/video.mp4)")

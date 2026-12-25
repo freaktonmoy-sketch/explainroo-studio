@@ -1,24 +1,42 @@
 #!/usr/bin/env python3
-"""Generate Bangla voiceover clips with edge-tts (default: bn-BD-NabanitaNeural).
+"""Generate Bangla voiceover clips locally with indic-tiny-tts-bengali (ONNX Runtime, CPU).
+
+Model: https://huggingface.co/sulabhkatiyar/indic-tiny-tts-bengali
+Voices: "female" (default), "male"
+
+Automatically runs inside ~/.cache/indic-tiny-tts-bengali/.venv if called with system python3.
 
 Usage:
-  # Single test / clip:
-  python3 scripts/bangla-tts.py --text "হ্যালো, এটি একটি টেস্ট।" --out /tmp/test.mp3
+  # Single clip (female or male):
+  python3 scripts/bangla-tts.py --voice female --text "আপনার বাংলা টেক্সট" --out /tmp/test_f.wav
+  python3 scripts/bangla-tts.py --voice male   --text "আপনার বাংলা টেক্সট" --out /tmp/test_m.wav
 
   # From a JSON manifest of scenes (array of {"id": "...", "text": "..."}):
-  python3 scripts/bangla-tts.py --manifest videos/<slug>/bangla-script.json --out-dir videos/<slug>/assets/bn-voice
+  python3 scripts/bangla-tts.py --voice female \
+    --manifest videos/<slug>/bangla-script.json \
+    --out-dir videos/<slug>/assets/bn-voice
 
-Writes one MP3 per scene plus timings.json with exact durations in seconds (measured via ffprobe)
-and WebVTT subtitle tracks from edge-tts when available.
+Writes one WAV per scene, per-scene SRT subtitles, and timings.json with exact durations
+measured via ffprobe.
 """
 import argparse
-import asyncio
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
-DEFAULT_VOICE = "bn-BD-NabanitaNeural"
+BASE_DIR = Path(os.environ.get("INDIC_TINY_TTS_HOME", str(Path.home() / ".cache" / "indic-tiny-tts-bengali")))
+VENV_PYTHON = BASE_DIR / ".venv" / "bin" / "python"
+MODEL_DIR = BASE_DIR / "model"
+DEFAULT_VOICE = "female"
+VALID_VOICES = ("female", "male")
+
+
+def maybe_reexec_in_venv() -> None:
+    venv_dir = BASE_DIR / ".venv"
+    if VENV_PYTHON.exists() and Path(sys.prefix).resolve() != venv_dir.resolve():
+        os.execv(str(VENV_PYTHON), [str(VENV_PYTHON), *sys.argv])
 
 
 def probe_duration(path: Path) -> float:
@@ -38,43 +56,78 @@ def probe_duration(path: Path) -> float:
     return round(float(out), 3)
 
 
-async def synth_one(text: str, out_mp3: Path, voice: str, rate: str, out_vtt: Path | None = None, retries: int = 4) -> float:
-    import edge_tts
+def format_srt_ts(sec: float) -> str:
+    ms_total = max(0, int(round(sec * 1000)))
+    h, rem = divmod(ms_total, 3600_000)
+    m, rem = divmod(rem, 60_000)
+    s, ms = divmod(rem, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
-    out_mp3.parent.mkdir(parents=True, exist_ok=True)
-    last_err: Exception | None = None
-    for attempt in range(1, retries + 1):
-        try:
-            communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate)
-            if out_vtt is not None:
-                submaker = edge_tts.SubMaker()
-                with out_mp3.open("wb") as f:
-                    async for chunk in communicate.stream():
-                        if chunk["type"] == "audio":
-                            f.write(chunk["data"])
-                        elif chunk["type"] in ("WordBoundary", "SentenceBoundary"):
-                            submaker.feed(chunk)
-                vtt_text = submaker.get_srt()
-                out_vtt.write_text(vtt_text, encoding="utf-8")
-            else:
-                await communicate.save(str(out_mp3))
-            return probe_duration(out_mp3)
-        except Exception as err:
-            last_err = err
-            if out_mp3.exists():
-                out_mp3.unlink(missing_ok=True)
-            if attempt < retries:
-                await asyncio.sleep(1.5 * attempt)
-    assert last_err is not None
-    raise last_err
+
+def write_scene_srt(text: str, duration: float, srt_path: Path) -> None:
+    """Split Bangla text by sentence punctuation and apportion durations proportionally."""
+    import re
+
+    parts = [p.strip() for p in re.split(r"(?<=[।?!])\s+", text.strip()) if p.strip()]
+    if not parts:
+        parts = [text.strip()]
+    weights = [max(1, len(p)) for p in parts]
+    total_w = float(sum(weights))
+    cursor = 0.0
+    blocks = []
+    for idx, (part, w) in enumerate(zip(parts, weights), start=1):
+        seg = duration * (w / total_w)
+        t0 = cursor
+        t1 = duration if idx == len(parts) else min(duration, cursor + seg)
+        cursor = t1
+        clean = part.rstrip("।").strip()
+        blocks.append(f"{idx}\n{format_srt_ts(t0)} --> {format_srt_ts(t1)}\n{clean}\n")
+    srt_path.write_text("\n".join(blocks), encoding="utf-8")
+
+
+def load_tts():
+    if not MODEL_DIR.exists():
+        print(
+            f"Error: indic-tiny-tts-bengali model not found at {MODEL_DIR}. Run 'bash scripts/setup.sh' first.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    sys.path.insert(0, str(MODEL_DIR))
+    from indic_tiny_tts import TinyTTSOnnx
+
+    return TinyTTSOnnx.from_pretrained(str(MODEL_DIR))
+
+
+def synth_clip(tts, text: str, out_path: Path, voice: str, speed: float, seed: int) -> float:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    wav = tts.synthesize(text, voice=voice, speed=speed, seed=seed)
+    if out_path.suffix.lower() == ".mp3":
+        tmp_wav = out_path.with_suffix(".tmp.wav")
+        tts.save_wav(wav, str(tmp_wav))
+        subprocess.check_call(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(tmp_wav), "-c:a", "libmp3lame", "-q:a", "2", str(out_path)]
+        )
+        tmp_wav.unlink(missing_ok=True)
+    else:
+        tts.save_wav(wav, str(out_path))
+    return probe_duration(out_path)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Synthesize Bangla voiceover using edge-tts")
-    parser.add_argument("--voice", default=DEFAULT_VOICE, help=f"edge-tts voice (default: {DEFAULT_VOICE})")
-    parser.add_argument("--rate", default="+0%", help="Speech rate adjustment, e.g. +0%%, +10%%, -5%%")
+    maybe_reexec_in_venv()
+    parser = argparse.ArgumentParser(
+        description="Synthesize local Bangla voiceover with indic-tiny-tts-bengali (female/male)"
+    )
+    parser.add_argument(
+        "--voice",
+        choices=VALID_VOICES,
+        default=DEFAULT_VOICE,
+        help=f"Built-in Bangla speaker voice (default: {DEFAULT_VOICE})",
+    )
+    parser.add_argument("--speed", type=float, default=1.0, help="Speech speed multiplier (>1.0 is faster)")
+    parser.add_argument("--seed", type=int, default=0, help="Deterministic RNG seed (default: 0)")
     parser.add_argument("--text", help="Single Bangla text string to synthesize")
-    parser.add_argument("--out", help="Output MP3 path for --text mode")
+    parser.add_argument("--out", help="Output audio path (.wav or .mp3) for --text mode")
     parser.add_argument("--manifest", help="Path to JSON file listing [{'id': '...', 'text': '...'}]")
     parser.add_argument("--out-dir", help="Output directory for --manifest mode")
     args = parser.parse_args()
@@ -83,9 +136,22 @@ def main() -> int:
         if not args.out:
             print("Error: --out is required with --text", file=sys.stderr)
             return 1
-        out_mp3 = Path(args.out)
-        dur = asyncio.run(synth_one(args.text, out_mp3, args.voice, args.rate))
-        print(json.dumps({"voice": args.voice, "out": str(out_mp3), "duration": dur}, ensure_ascii=False))
+        tts = load_tts()
+        out_path = Path(args.out)
+        dur = synth_clip(tts, args.text, out_path, args.voice, args.speed, args.seed)
+        print(
+            json.dumps(
+                {
+                    "engine": "indic-tiny-tts-bengali",
+                    "voice": args.voice,
+                    "speed": args.speed,
+                    "seed": args.seed,
+                    "out": str(out_path),
+                    "duration": dur,
+                },
+                ensure_ascii=False,
+            )
+        )
         return 0
 
     if args.manifest:
@@ -95,18 +161,33 @@ def main() -> int:
         manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
         out_dir = Path(args.out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
+        tts = load_tts()
         timings = []
         total = 0.0
         for item in manifest:
             sid = item["id"]
             text = item["text"]
-            mp3 = out_dir / f"{sid}.mp3"
-            srt = out_dir / f"{sid}.srt"
-            dur = asyncio.run(synth_one(text, mp3, args.voice, args.rate, out_vtt=srt))
-            timings.append({"id": sid, "file": str(mp3), "srt": str(srt), "duration": dur, "text": text})
+            voice = item.get("voice", args.voice)
+            if voice not in VALID_VOICES:
+                raise ValueError(f"Scene '{sid}' has invalid voice '{voice}'; choose from {VALID_VOICES}")
+            wav_path = out_dir / f"{sid}.wav"
+            srt_path = out_dir / f"{sid}.srt"
+            dur = synth_clip(tts, text, wav_path, voice, args.speed, args.seed)
+            write_scene_srt(text, dur, srt_path)
+            timings.append(
+                {"id": sid, "voice": voice, "file": str(wav_path), "srt": str(srt_path), "duration": dur, "text": text}
+            )
             total += dur
-            print(f"[{sid}] {dur:.3f}s -> {mp3}")
-        summary = {"voice": args.voice, "rate": args.rate, "totalSpeechSeconds": round(total, 3), "scenes": timings}
+            print(f"[{sid}] ({voice}) {dur:.3f}s -> {wav_path}")
+        summary = {
+            "engine": "indic-tiny-tts-bengali",
+            "model": "sulabhkatiyar/indic-tiny-tts-bengali",
+            "voice": args.voice,
+            "speed": args.speed,
+            "seed": args.seed,
+            "totalSpeechSeconds": round(total, 3),
+            "scenes": timings,
+        }
         (out_dir / "timings.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"Wrote {out_dir / 'timings.json'} (total speech: {total:.3f}s)")
         return 0
